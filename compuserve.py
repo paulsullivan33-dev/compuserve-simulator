@@ -85,6 +85,7 @@ import cis_tech
 import cis_crossword
 import cis_books
 import cis_arcade
+import cis_sectorrun
 import cis_space
 import cis_yearend
 import cis_giftguide
@@ -1182,7 +1183,7 @@ SERVICE_HELP = {
     "reference": ["REFERENCE COMMANDS", "Words or Boolean AND/OR/NOT; B browse; SUBJECTS", "HISTORY, RECALL n, CLEAR HISTORY, MARK id, MARKED, DOWNLOAD"],
     "forums": ["FORUM COMMANDS", "SELECT, READ, CHANGE, COMPOSE; search by number, FROM, or SUBJECT"],
     "cb": ["CB COMMANDS", "/WHO lists handles; /HELP shows help; /EXIT leaves channel"],
-    "games": ["GAME COMMANDS", "Adventure: LOOK, directions, TAKE, INVENTORY, EXAMINE, USE", "MegaWars: FIRE, SCAN, JUMP, TRADE, REPAIR, STATUS, SAVE"],
+    "games": ["GAME COMMANDS", "Adventure: LOOK, directions, TAKE, INVENTORY, EXAMINE, USE", "MegaWars: FIRE, SCAN, JUMP, TRADE, REPAIR, STATUS, SAVE", "Sector Run: PORT, MAP, BUY, SELL, GO, SCORES"],
     "support": ["PERSONAL TOOLS", "GO CALENDAR, GO NOTEBOOK, GO DOWNLOADS, GO ACHIEVEMENTS", "NOTE title | text saves a note from any service."],
 }
 
@@ -2725,6 +2726,9 @@ def games_service(choice):
             "Trivia Tournament contains five-question rounds and persistent streak records.",
             "Daily Crossword serves a fresh 1988-themed puzzle every day: A<num>",
             "answers an across clue, D<num> a down clue. GRID redisplays the board.",
+            "Sector Run (menu 10) is a trading door: 30 sectors, buy ore, food",
+            "and tech where they are cheap and sell where they are dear. PORT",
+            "shows prices, MAP the bargain goods by sector. 16 turns a day.",
             "Classic Games Arcade (menu 9) hosts Hunt the Wumpus, Hamurabi,",
             "Super Star Trek, Blackjack, ELIZA, and Lunar Lander.",
             "Enter M to return to the previous menu.",
@@ -2740,6 +2744,8 @@ def games_service(choice):
         cis_crossword.play(sys.modules[__name__])
     elif choice == "9":
         cis_arcade.play(sys.modules[__name__])
+    elif choice == "10":
+        cis_sectorrun.play(sys.modules[__name__])
 
 
 TRIVIA_BANK = [
