@@ -41,6 +41,11 @@ def post(app, section_key, subject, body, parent_id=None):
         for user_id, profile in app.profiles.items():
             if root_id in profile.get("watched_threads", []) and user_id != app.current_user_id:
                 app.cis_dynamic.schedule_event(app, "mail", {"to": user_id, "from": "FORUMS", "subject": f"REPLY TO THREAD #{root_id}", "body": f"A new reply, message #{message_id}, has been posted in {section_key}. Use FIND {subject} to locate it."})
+    citizen_hook = getattr(app.cis_dynamic, "maybe_citizen_reply", None)
+    citizen = (citizen_hook(app, section_key, message_id, parent_id, subject, body)
+               if citizen_hook else None)
+    if citizen:
+        app.ansi_scroll(f"{citizen} usually reads this section and may reply.", 0.01)
     app.ansi_scroll("Message posted.", 0.01)
 
 

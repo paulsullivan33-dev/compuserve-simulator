@@ -78,7 +78,11 @@ from cis_session import SessionState, active_session
 
 class FirstCallContentTests(unittest.TestCase):
     def test_arc_delivers_linked_resolution_once_without_member_mail(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(compuserve, 'BASE_DIR', Path(directory)), patch.object(compuserve, 'forum_threads', {}), patch.dict('os.environ', {'CIS_SIMULATION_DATE': '1988-12-15', 'CIS_SIMULATION_TIME': '12:00'}):
+        # Citizens generation is disabled, so this pins the canned fallback:
+        # the day's arc is delivered exactly once, after the retry budget.
+        with tempfile.TemporaryDirectory() as directory, patch.object(compuserve, 'BASE_DIR', Path(directory)), patch.object(compuserve, 'forum_threads', {}), patch.dict('os.environ', {'CIS_SIMULATION_DATE': '1988-12-15', 'CIS_SIMULATION_TIME': '12:00'}), patch.object(cis_dynamic.cis_citizens, 'generate_arc', return_value=None):
+            for _ in range(cis_dynamic.FORUM_ARC_FALLBACK_ATTEMPTS - 1):
+                self.assertFalse(cis_dynamic.ensure_forum_activity(compuserve))
             self.assertTrue(cis_dynamic.ensure_forum_activity(compuserve))
             self.assertFalse(cis_dynamic.ensure_forum_activity(compuserve))
             state = cis_dynamic.load_state(compuserve)
@@ -99,10 +103,18 @@ class FirstCallContentTests(unittest.TestCase):
             self.assertEqual(compuserve.load_json('easyplex.json', default=[]), [])
 
     def test_arcs_do_not_repeat_after_catalog_is_exhausted(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(compuserve, 'BASE_DIR', Path(directory)), patch.object(compuserve, 'forum_threads', {}):
+        # With citizens generation disabled, the canned fallback delivers
+        # each catalog arc at most once (after each day's retry budget);
+        # once the catalog is exhausted it reports no activity. The
+        # generative path has no catalog limit; citizens tests cover that.
+        with tempfile.TemporaryDirectory() as directory, patch.object(compuserve, 'BASE_DIR', Path(directory)), patch.object(compuserve, 'forum_threads', {}), patch.object(cis_dynamic.cis_citizens, 'generate_arc', return_value=None):
             for day in range(1, len(cis_dynamic.FORUM_ARCS) + 2):
                 with patch.dict('os.environ', {'CIS_SIMULATION_DATE': f'1988-12-{day:02}', 'CIS_SIMULATION_TIME': '12:00'}):
-                    self.assertEqual(cis_dynamic.ensure_forum_activity(compuserve), day <= len(cis_dynamic.FORUM_ARCS))
+                    delivered = [cis_dynamic.ensure_forum_activity(compuserve) for _ in range(cis_dynamic.FORUM_ARC_FALLBACK_ATTEMPTS)]
+                    if day <= len(cis_dynamic.FORUM_ARCS):
+                        self.assertEqual(delivered, [False] * (cis_dynamic.FORUM_ARC_FALLBACK_ATTEMPTS - 1) + [True])
+                    else:
+                        self.assertEqual(delivered, [False] * cis_dynamic.FORUM_ARC_FALLBACK_ATTEMPTS)
             subjects = [m['subject'] for group in compuserve.forum_threads.values() for m in group]
             self.assertEqual(len(subjects), len(cis_dynamic.FORUM_ARCS))
             self.assertEqual(len(set(subjects)), len(subjects))
@@ -1558,10 +1570,41 @@ class NavigationTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as directory:
                 compuserve.forum_threads = {"ibmhw_tech": [], "gamers_general": [], "hamnet_general": []}
-                with patch.object(compuserve, "BASE_DIR", Path(directory)), patch.dict("os.environ", {"CIS_SIMULATION_DATE": "1988-12-15"}):
+                with patch.object(compuserve, "BASE_DIR", Path(directory)), patch.dict("os.environ", {"CIS_SIMULATION_DATE": "1988-12-15"}), patch.object(cis_dynamic.cis_citizens, "generate_arc", return_value=None):
+                    # A failed generation no longer consumes the day: the
+                    # canned fallback posts only after the retry budget.
+                    for _ in range(cis_dynamic.FORUM_ARC_FALLBACK_ATTEMPTS - 1):
+                        self.assertFalse(cis_dynamic.ensure_forum_activity(compuserve))
                     self.assertTrue(cis_dynamic.ensure_forum_activity(compuserve))
                     self.assertFalse(cis_dynamic.ensure_forum_activity(compuserve))
                 self.assertEqual(sum(map(len, compuserve.forum_threads.values())), 1)
+        finally:
+            compuserve.forum_threads = original_threads
+
+    def test_daily_forum_activity_prefers_a_generated_arc(self):
+        original_threads = compuserve.forum_threads
+        arc = ("ibmhw_tech", "DataDave", "Generated subject", "Generated body", [("Helper", "A reply")])
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                compuserve.forum_threads = {"ibmhw_tech": []}
+                with patch.object(compuserve, "BASE_DIR", Path(directory)), patch.dict("os.environ", {"CIS_SIMULATION_DATE": "1988-12-15"}), patch.object(cis_dynamic.cis_citizens, "generate_arc", return_value=arc):
+                    self.assertTrue(cis_dynamic.ensure_forum_activity(compuserve))
+                    self.assertFalse(cis_dynamic.ensure_forum_activity(compuserve))
+                self.assertEqual(compuserve.forum_threads["ibmhw_tech"][0]["subject"], "Generated subject")
+        finally:
+            compuserve.forum_threads = original_threads
+
+    def test_daily_forum_activity_retries_when_no_canned_arcs_remain(self):
+        original_threads = compuserve.forum_threads
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                compuserve.forum_threads = {"ibmhw_tech": []}
+                with patch.object(compuserve, "BASE_DIR", Path(directory)), patch.dict("os.environ", {"CIS_SIMULATION_DATE": "1988-12-15"}), patch.object(cis_dynamic.cis_citizens, "generate_arc", return_value=None), patch.object(cis_dynamic, "FORUM_ARCS", []):
+                    for _ in range(cis_dynamic.FORUM_ARC_FALLBACK_ATTEMPTS + 2):
+                        self.assertFalse(cis_dynamic.ensure_forum_activity(compuserve))
+                    state = compuserve.load_json("dynamic_state.json", default={})
+                    self.assertNotEqual(state.get("forum_day"), "1988-12-15")
+                self.assertEqual(sum(map(len, compuserve.forum_threads.values())), 0)
         finally:
             compuserve.forum_threads = original_threads
 
@@ -1585,7 +1628,7 @@ class NavigationTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 compuserve.forum_threads = {"ibmhw_tech": []}
                 compuserve.profiles = {"70000,0001": {}}
-                with patch.object(compuserve, "BASE_DIR", Path(directory)), patch.object(compuserve, "current_user_id", "70000,0001"), patch.object(compuserve, "current_handle", "BYTE RIDER"), patch.object(compuserve, "current_profile", compuserve.profiles["70000,0001"]), patch.object(compuserve, "ansi_scroll"), patch.dict("os.environ", {"CIS_SIMULATION_DATE": "1988-12-15", "CIS_SIMULATION_TIME": "12:00"}):
+                with patch.object(compuserve, "BASE_DIR", Path(directory)), patch.object(compuserve, "current_user_id", "70000,0001"), patch.object(compuserve, "current_handle", "BYTE RIDER"), patch.object(compuserve, "current_profile", compuserve.profiles["70000,0001"]), patch.object(compuserve, "ansi_scroll"), patch.dict("os.environ", {"CIS_SIMULATION_DATE": "1988-12-15", "CIS_SIMULATION_TIME": "12:00"}), patch.object(cis_dynamic.cis_citizens, "case_reply", return_value=None):
                     cis_forums.post(compuserve, "ibmhw_tech", "COM2 mouse conflict", "My serial mouse and modem both stop responding.")
                     self.assertEqual(len(compuserve.forum_threads["ibmhw_tech"]), 1)
                 with patch.object(compuserve, "BASE_DIR", Path(directory)), patch.dict("os.environ", {"CIS_SIMULATION_DATE": "1988-12-15", "CIS_SIMULATION_TIME": "14:00"}):

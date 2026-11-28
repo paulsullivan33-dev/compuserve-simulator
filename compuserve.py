@@ -778,7 +778,6 @@ def login_screen():
         current_handle or current_profile.get("handle", current_user_id),
         os.environ.get("CIS_TRANSPORT", "CONSOLE"),
     )
-    cis_dynamic.ensure_forum_activity(sys.modules[__name__])
     cis_dynamic.ensure_library_activity(sys.modules[__name__])
     cis_shareware.ensure_arc(sys.modules[__name__])
     cis_dynamic.process_events(sys.modules[__name__])
@@ -1595,7 +1594,7 @@ def sports_menu():
     while True:
         clear()
         header_bar("news")
-        ansi_scroll("SPORTS & TV - DECEMBER 1988 ARCHIVE", 0.01)
+        ansi_scroll("SPORTS & TV", 0.01)
         ansi_scroll("-----------", 0.01)
         for index, (title, _lines) in enumerate(sections, 1):
             ansi_scroll(f"{index}  {title}", 0.01)
@@ -1617,7 +1616,7 @@ def weather_menu():
     while True:
         clear()
         header_bar("news")
-        ansi_scroll("WEATHER WIRE - DECEMBER 1988 ARCHIVE", 0.01)
+        ansi_scroll("WEATHER WIRE", 0.01)
         ansi_scroll("------------", 0.01)
         for index, (title, _lines) in enumerate(sections, 1):
             ansi_scroll(f"{index}  {title}", 0.01)
@@ -1639,7 +1638,7 @@ def books_menu():
     while True:
         clear()
         header_bar("news")
-        ansi_scroll("BOOKS & MAGAZINES - DECEMBER 1988 ARCHIVE", 0.01)
+        ansi_scroll("BOOKS & MAGAZINES", 0.01)
         ansi_scroll("-----------------", 0.01)
         for index, (title, _lines) in enumerate(sections, 1):
             ansi_scroll(f"{index}  {title}", 0.01)
@@ -1661,7 +1660,7 @@ def entertainment_menu():
     while True:
         clear()
         header_bar("news")
-        ansi_scroll("ENTERTAINMENT - DECEMBER 1988 ARCHIVE", 0.01)
+        ansi_scroll("ENTERTAINMENT", 0.01)
         ansi_scroll("-------------", 0.01)
         for index, (title, _lines) in enumerate(sections, 1):
             ansi_scroll(f"{index}  {title}", 0.01)
@@ -2692,7 +2691,6 @@ def shopping_service(choice):
             "SOFTWARE -- Confirm operating-system version, memory, and disk format.",
             "",
             "The Comp-U-Store K command searches the compatibility index.",
-            "Owner reports reflect simulated members' experience, not laboratory tests.",
         ])
     elif choice == "4":
         text_page("shopping", "SHOPPING INSTRUCTIONS", [
@@ -3483,7 +3481,6 @@ def today_in_1988_lines(fetch_weather=True):
     if current_user_id and cis_dynamic.simulation_day().day >= 12:
         lines.extend(["", "SPECIAL DESK", *[f"  {line}" for line in cis_story.status_lines(sys.modules[__name__])[:2]]])
     lines.extend(["", "GO START - three suggestions for your selected date",
-                  "Fixed period collections are marked DECEMBER 1988 ARCHIVE.",
                   "READ HISTORY  |  READ WEATHER  |  READ NEW  |  GO CASE  |  GO TOP"])
     return lines
 
@@ -3817,7 +3814,6 @@ def start_here():
         clear()
         header_bar("main")
         ansi_scroll(f"START HERE - {day:%B %d, %Y}", 0.01)
-        ansi_scroll("Fixed period collections are marked DECEMBER 1988 ARCHIVE.", 0.01)
         for index, (label, command, reason) in enumerate(choices, 1):
             ansi_scroll(f"{index}  {label} ({command})", 0.01)
             ansi_scroll(f"   {reason}", 0.01)

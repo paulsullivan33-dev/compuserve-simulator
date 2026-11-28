@@ -59,6 +59,6 @@ def detail_lines(record):
              'System: ' + record.get('system', 'See file documentation'),
              record.get('instructions', ''), '', 'RELEASE HISTORY']
     lines.extend(record.get('history', ['No release history supplied.']))
-    lines.extend(['', 'MEMBER REVIEWS (SIMULATED)'])
+    lines.extend(['', 'MEMBER REVIEWS'])
     lines.extend(f"{review['author']}: {review['text']}" for review in record.get('reviews', []))
     return lines

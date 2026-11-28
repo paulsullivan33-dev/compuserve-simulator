@@ -1,1 +1,12 @@
-{}
+{
+  "baud": 2400,
+  "columns": 40,
+  "display_mode": "scroll",
+  "skip_dialing": true,
+  "connection_mode": "clean",
+  "sound": false,
+  "page_pause": false,
+  "refresh_news": false,
+  "fast_mode": false,
+  "customized": true
+}

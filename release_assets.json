@@ -47,6 +47,7 @@
     "cis_business.py",
     "cis_cb.py",
     "cis_christmas.py",
+    "cis_citizens.py",
     "cis_communications.py",
     "cis_communities.py",
     "cis_cooking.py",

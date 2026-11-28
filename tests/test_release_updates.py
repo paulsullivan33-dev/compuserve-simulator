@@ -35,9 +35,13 @@ class PublicationTests(unittest.TestCase):
             self.assertNotIn('Future earthquake', '\n'.join(app.today_in_1988_lines(False)))
 
     def test_archive_scope_clears_after_go_jump(self):
+        # Paul 2026-11-25: the archive banner was retired (ARCHIVE_NOTICE is
+        # empty), so no notice is produced inside archive scope either; the
+        # scope itself must still enter and clear around a GO jump.
         @archive_service
         def leave():
-            self.assertTrue(cis_discovery.archive_notice('news'))
+            self.assertTrue(in_archive.get())
+            self.assertFalse(cis_discovery.archive_notice('news'))
             raise GoNavigation('GO CB')
         with self.assertRaises(GoNavigation):
             leave()
@@ -49,7 +53,11 @@ class PublicationTests(unittest.TestCase):
         with patch.object(app, 'ansi_scroll', side_effect=lambda line, *args: output.append(line)), \
                 patch.object(app, 'clear'), patch.object(app, 'input', side_effect=['1', '', 'M']):
             app.sports_menu()
-        self.assertGreaterEqual(output.count('DECEMBER 1988 ARCHIVE'), 3)
+        # Paul 2026-11-25: the DECEMBER 1988 ARCHIVE banner was removed; the
+        # nested news page must render its real content without it.
+        self.assertNotIn('DECEMBER 1988 ARCHIVE', '\n'.join(output))
+        self.assertIn('SPORTS & TV', output)
+        self.assertTrue(any(line.startswith('1  ') for line in output))
 
 
 class DiscoveryTests(unittest.TestCase):

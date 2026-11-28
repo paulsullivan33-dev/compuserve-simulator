@@ -320,7 +320,7 @@ def yearend_menu(app, day: Optional[date] = None) -> None:
     while True:
         app.clear()
         app.header_bar("news")
-        app.ansi_scroll("1988 YEAR IN REVIEW - DECEMBER 1988 ARCHIVE", 0.01)
+        app.ansi_scroll("1988 YEAR IN REVIEW", 0.01)
         app.ansi_scroll("------------------", 0.01)
         for index, (title, _lines) in enumerate(sections, 1):
             app.ansi_scroll(f"{index}  {title}", 0.01)

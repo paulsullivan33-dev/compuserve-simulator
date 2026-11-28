@@ -12,10 +12,7 @@ from cis_timecapsule import pack_for
 from cis_archive import in_archive
 
 
-ARCHIVE_NOTICE = (
-    "DECEMBER 1988 ARCHIVE",
-    "Fixed period material; it may postdate your selected simulation date.",
-)
+ARCHIVE_NOTICE = ()  # Paul 2026-11-25: no archive banner; the sim need not proclaim itself.
 
 
 def archive_notice(screen_key, forums=()):
