@@ -1838,7 +1838,8 @@ def library_transfer(file):
         ansi_scroll("Transfer cancelled.", 0.01)
         return
     try:
-        size = len(cis_library.download_bytes(sys.modules[__name__], file))
+        payload_bytes = cis_library.download_bytes(sys.modules[__name__], file)
+        size = len(payload_bytes)
         plan = cis_hardware.transfer_plan(sys.modules[__name__], file, size, protocol)
     except (OSError, ValueError) as exc:
         ansi_scroll(f'Transfer unavailable: {public_error(exc)}', 0.01)
@@ -1846,6 +1847,24 @@ def library_transfer(file):
     if plan.get('error'):
         ansi_scroll(plan['error'], 0.01)
         return
+    if protocol == "X" and cis_library.xmodem_available():
+        # Real XMODEM for telnet terminals that speak it (the gateway
+        # sets CIS_XMODEM): no simulated progress display may touch
+        # the stream once the protocol starts, and the download is
+        # only booked after the receiver acknowledges the last block.
+        if cis_library.XMODEM_END_MARKER not in payload_bytes:
+            ansi_scroll("Start your XMODEM receive now. The transfer begins when your terminal answers.", 0.01)
+            if cis_library.xmodem_send(payload_bytes):
+                try:
+                    cis_library.materialize_download(sys.modules[__name__], file, protocol)
+                except (OSError, ValueError) as exc:
+                    ansi_scroll(f'Transfer stopped: {public_error(exc)}', 0.01)
+                    return
+                ansi_scroll(f"Transfer complete -- {len(payload_bytes)} bytes received.", 0.01)
+                session_state.note_action("library_downloads")
+                return
+            ansi_scroll("Transfer stopped -- the XMODEM handshake did not complete. Nothing was sent.", 0.01)
+            return
     ansi_scroll(f"{plan['baud']} baud: {plan['seconds']} seconds simulated transfer time.", 0.01)
     block_size = 512 if protocol == "B" else 128
     blocks = (size + block_size - 1) // block_size

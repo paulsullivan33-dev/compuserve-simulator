@@ -186,6 +186,17 @@ async def forward_telnet_input(reader, writer, process, session_id, peer,
         if not chunk:
             return "client_closed"  # client disconnected
         _debug_bytes("recv", session_id, chunk, echo_state)
+        if echo_state.raw_mode:
+            # XMODEM span: protocol bytes (ACK/NAK) are not lines.
+            # Forward them verbatim, ahead of anything the line path
+            # buffered before raw mode began (an early NAK can land
+            # there in the instant before the output task flips us).
+            if line_buf:
+                process.stdin.write(line_buf)
+                line_buf = b""
+            process.stdin.write(chunk)
+            await process.stdin.drain()
+            continue
         if chunk.endswith(b"\r"):
             # Possible split CRLF/CR NUL: wait briefly for the rest.
             # A true bare CR completes on timeout.
@@ -317,6 +328,8 @@ _ECHO_ON_MARKER = b"\x00[ECHOON]\x00"
 _TERM_SELECTED_MARKER = b"\x00[TERMSELECTED]\x00"
 _TERM_SELECTED_PREFIX = b"\x00[TERMSELECTED:"
 _TERM_SELECTED_SUFFIX = b"]\x00"
+_XMODEM_BEGIN_MARKER = b"\x00[XMODEMBEGIN]\x00"
+_XMODEM_END_MARKER = b"\x00[XMODEMEND]\x00"
 _IAC_WILL_ECHO = b"\xff\xfb\x01"  # server takes over echo: client, stop echoing
 _IAC_WONT_ECHO = b"\xff\xfc\x01"  # server gives echo back: client, echo again
 _IAC_DO_TERMINAL_TYPE = b"\xff\xfd\x18"  # client: state your terminal type
@@ -374,6 +387,7 @@ class _EchoState:
         self.saw_iac = False  # True if the client sent any TELNET IAC
         self.server_echo = False  # True between WILL ECHO and WONT ECHO
         self.terminal_preset = None  # e.g. "C64" after TERM_SELECTED
+        self.raw_mode = False  # True inside an XMODEM transfer span
 
 
 def _echo_bytes(data):
@@ -456,6 +470,11 @@ class _EchoTranslator:
     def __init__(self, echo_state=None):
         self._pending = b""
         self._echo_state = echo_state or _EchoState()
+        # Raw XMODEM span: bytes after the BEGIN marker in the chunk
+        # that carried it, and a holdback while scanning raw output
+        # for the END marker (it can straddle read chunks).
+        self.raw_pending = b""
+        self.raw_holdback = b""
 
     def _parse_term_selected(self, data, index):
         """Parse TERM_SELECTED marker at index. Returns (preset, length) or None.
@@ -486,6 +505,14 @@ class _EchoTranslator:
         index = 0
         end = len(data)
         while index < end:
+            # XMODEM raw span begins: everything before the marker is
+            # normal output; everything after it is protocol bytes and
+            # must reach the client untranslated.
+            if data.startswith(_XMODEM_BEGIN_MARKER, index):
+                self._echo_state.raw_mode = True
+                self.raw_pending = data[index + len(_XMODEM_BEGIN_MARKER):]
+                index = end
+                break
             # Check for TERM_SELECTED (with or without preset)
             if data.startswith(_TERM_SELECTED_PREFIX, index) or data.startswith(_TERM_SELECTED_MARKER, index):
                 result = self._parse_term_selected(data, index)
@@ -513,7 +540,8 @@ class _EchoTranslator:
                 self._echo_state.server_echo = False
                 self._echo_state.enabled = True
                 index += len(_ECHO_ON_MARKER)
-            elif data[index:index + 1] == b"\x00" and end - index < len(_TERM_SELECTED_MARKER):
+            elif data[index:index + 1] == b"\x00" and (end - index < len(_TERM_SELECTED_MARKER)
+                    or _XMODEM_BEGIN_MARKER.startswith(data[index:])):
                 self._pending = data[index:]  # split marker; wait for more
                 break
             else:
@@ -523,7 +551,10 @@ class _EchoTranslator:
 
     def flush(self):
         """Return any held-back bytes (only a truncated marker can remain)."""
-        pending, self._pending = self._pending, b""
+        pending = self._pending + self.raw_pending + self.raw_holdback
+        self._pending = b""
+        self.raw_pending = b""
+        self.raw_holdback = b""
         return pending
 
 
@@ -566,6 +597,7 @@ async def _handle_session(reader, writer, peer):
             **os.environ,
             "CIS_REMOTE_TERMINAL": "1",
             "CIS_TRANSPORT": "TELNET",
+            "CIS_XMODEM": "1",
             "CIS_SESSION_ID": session_id,
             "CIS_CLIENT_IP": client_ip or "",
             "CIS_ANSI": os.environ.get("CIS_TELNET_ANSI", "1"),
@@ -577,6 +609,29 @@ async def _handle_session(reader, writer, peer):
 
     async def output():
         while chunk := await process.stdout.read(512):
+            if echo_state.raw_mode:
+                # Raw XMODEM span: forward bytes verbatim (no CRLF or
+                # PETSCII translation) while watching for the END
+                # marker, which can straddle chunk boundaries.
+                data = echo.raw_holdback + chunk
+                end_at = data.find(_XMODEM_END_MARKER)
+                if end_at == -1:
+                    keep = len(_XMODEM_END_MARKER) - 1
+                    if len(data) > keep:
+                        writer.write(data[:-keep])
+                        echo.raw_holdback = data[-keep:]
+                    else:
+                        echo.raw_holdback = data
+                    await writer.drain()
+                    continue
+                if end_at:
+                    writer.write(data[:end_at])
+                echo.raw_holdback = b""
+                echo_state.raw_mode = False
+                chunk = data[end_at + len(_XMODEM_END_MARKER):]
+                if not chunk:
+                    await writer.drain()
+                    continue
             forward, iac = echo.feed(chunk)
             if iac:
                 if echo_state.saw_iac:
@@ -596,6 +651,11 @@ async def _handle_session(reader, writer, peer):
                 if echo_state.terminal_preset == "C64":
                     forward = _ascii_to_petscii(forward)
                 writer.write(forward.replace(b"\n", b"\r\n"))
+            if echo.raw_pending:
+                # First protocol bytes of an XMODEM span that shared a
+                # chunk with its BEGIN marker: verbatim, untranslated.
+                writer.write(echo.raw_pending)
+                echo.raw_pending = b""
             await writer.drain()
         if tail := echo.flush():
             if echo_state.terminal_preset == "C64":

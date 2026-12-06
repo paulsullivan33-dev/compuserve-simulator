@@ -1,7 +1,9 @@
 """Library file transfer persistence helpers."""
 
 import os
+import select
 import sys
+import time
 from contextlib import suppress
 
 import cis_communities
@@ -118,6 +120,150 @@ def emit_payload(app, payload):
     else:
         sys.stdout.write(payload.decode("utf-8", errors="replace"))
         sys.stdout.flush()
+
+
+# --- Real XMODEM transfer (telnet sessions only) ------------------------------
+#
+# The library menu has always offered "X (XMODEM)", but historically the
+# payload was simply dumped to the terminal for capture -- no handshake,
+# no block framing -- so a real terminal program's XMODEM receive could
+# not take it. xmodem_send() speaks the genuine protocol (128-byte
+# blocks, checksum or CRC-16 as the receiver requests) over the raw
+# session streams. The telnet gateway frames the raw span with the
+# XMODEM_BEGIN / XMODEM_END markers below: between them it forwards
+# bytes verbatim in both directions (no CRLF or PETSCII translation,
+# no line buffering). The gateway advertises support by setting
+# CIS_XMODEM=1 in the session environment; without it (web terminal,
+# local console, older gateway) the menu keeps the simulated transfer.
+
+XMODEM_BEGIN_MARKER = b"\x00[XMODEMBEGIN]\x00"
+XMODEM_END_MARKER = b"\x00[XMODEMEND]\x00"
+
+_SOH = 0x01
+_EOT = 0x04
+_ACK = 0x06
+_NAK = 0x15
+_CAN = 0x18
+_CRC_REQUEST = 0x43  # 'C'
+
+
+def xmodem_available():
+    """True when this session can carry a real XMODEM transfer."""
+    return (os.environ.get("CIS_TRANSPORT") == "TELNET"
+            and os.environ.get("CIS_XMODEM") == "1"
+            and os.environ.get("CIS_WEB_TERMINAL") != "1")
+
+
+def _xmodem_crc16(data):
+    crc = 0
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000                 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def xmodem_send(payload):
+    """Send payload with the XMODEM protocol over the session streams.
+
+    Returns True only when the receiver acknowledged the final EOT.
+    The caller must already have printed its "start your receive"
+    prompt through the normal text path. Emits XMODEM_END_MARKER on
+    every exit path so the gateway always leaves raw mode.
+    """
+    if XMODEM_END_MARKER in payload:
+        return False
+    out = sys.stdout.buffer
+    raw_in = sys.stdin.buffer
+    fd = raw_in.fileno()
+    buffered = bytearray()
+
+    def read_byte(timeout):
+        deadline = time.monotonic() + timeout
+        while True:
+            if buffered:
+                return buffered.pop(0)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            ready, _, _ = select.select([fd], [], [], remaining)
+            if not ready:
+                return None
+            chunk = raw_in.read1(256)
+            if not chunk:
+                return None
+            buffered.extend(chunk)
+
+    with suppress(Exception):
+        sys.stdout.flush()
+    out.write(XMODEM_BEGIN_MARKER)
+    out.flush()
+    try:
+        # Handshake: the receiver asks for checksum mode with NAK or
+        # CRC mode with 'C'. Give the member time to start the receive
+        # on their terminal after reading the prompt.
+        mode = None
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            byte = read_byte(max(1.0, deadline - time.monotonic()))
+            if byte == _NAK:
+                mode = "checksum"
+                break
+            if byte == _CRC_REQUEST:
+                mode = "crc"
+                break
+            if byte == _CAN:
+                return False
+        if mode is None:
+            return False
+
+        padded = payload + b"\x1a" * ((-len(payload)) % 128)
+        blocks = [padded[i:i + 128] for i in range(0, len(padded), 128)]
+        for index, block in enumerate(blocks):
+            number = (index + 1) % 256
+            if mode == "crc":
+                crc = _xmodem_crc16(block)
+                frame = bytes([_SOH, number, 255 - number]) + block \
+                    + bytes([crc >> 8, crc & 0xFF])
+            else:
+                frame = bytes([_SOH, number, 255 - number]) + block \
+                    + bytes([sum(block) & 0xFF])
+            for _attempt in range(10):
+                out.write(frame)
+                out.flush()
+                response = None
+                wait_until = time.monotonic() + 10
+                while time.monotonic() < wait_until:
+                    byte = read_byte(max(0.5, wait_until - time.monotonic()))
+                    if byte in (_ACK, _NAK, _CAN):
+                        response = byte
+                        break
+                if response == _ACK:
+                    break
+                if response == _CAN:
+                    return False
+            else:
+                return False
+
+        for _attempt in range(10):
+            out.write(bytes([_EOT]))
+            out.flush()
+            response = None
+            wait_until = time.monotonic() + 10
+            while time.monotonic() < wait_until:
+                byte = read_byte(max(0.5, wait_until - time.monotonic()))
+                if byte in (_ACK, _NAK, _CAN):
+                    response = byte
+                    break
+            if response == _ACK:
+                return True
+            if response == _CAN:
+                return False
+        return False
+    finally:
+        with suppress(Exception):
+            out.write(XMODEM_END_MARKER)
+            out.flush()
 
 
 def _web_export_staging(app, file, payload):
