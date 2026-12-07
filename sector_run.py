@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 if os.name == "nt":
-    import msvcrt
+    import msvcrt  # pylint: disable=import-error  # Windows-only module; the os.name guard above keeps it off other platforms, pylint resolves it statically regardless
 else:
     import fcntl
 
