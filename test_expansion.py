@@ -1,4 +1,5 @@
 import io
+import os
 from contextlib import ExitStack
 from datetime import datetime, timedelta
 import tempfile
@@ -152,6 +153,39 @@ class ExpansionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unavailable'):
             cis_library.materialize_download(app, ghost, 'B')
         self.assertEqual(ghost['downloads'], 0)
+
+    def test_materialize_books_the_payload_it_is_given(self):
+        laptop = self.deliver(2014)[0]
+        hardware.activate(app, laptop['id'])
+        ghost = dict(name='GHOST.TXT', bytes=128, number=102, description='gone', downloads=0)
+        payload = cis_library.materialize_download(app, ghost, 'X', payload=b'REAL BYTES')
+        self.assertEqual(payload, b'REAL BYTES')
+        self.assertEqual(ghost['downloads'], 1)
+        self.assertEqual(ghost['bytes'], len(b'REAL BYTES'))
+        self.assertEqual(hardware.snapshot(app)['used'], len(b'REAL BYTES'))
+
+    def test_xmodem_outcomes_report_honestly_and_book_once(self):
+        laptop = self.deliver(2014)[0]
+        hardware.activate(app, laptop['id'])
+        file = dict(name='NOTES.TXT', text_content='x' * 40, bytes=40, number=700, description='notes', downloads=0)
+        app.library_files = {'ibmhw_lib1': [file]}
+        with patch.dict(os.environ, {'CIS_XMODEM': '1', 'CIS_TRANSPORT': 'TELNET', 'CIS_WEB_TERMINAL': ''}):
+            with patch.object(cis_library, 'xmodem_send', return_value='not_started'):
+                with patch.object(app, 'input', return_value='X'), patch.object(app, 'ansi_scroll') as output:
+                    app.library_transfer(file)
+            self.assertTrue(any('never started' in str(c) for c in output.call_args_list))
+            self.assertEqual(file['downloads'], 0)
+            with patch.object(cis_library, 'xmodem_send', return_value='aborted'):
+                with patch.object(app, 'input', return_value='X'), patch.object(app, 'ansi_scroll') as output:
+                    app.library_transfer(file)
+            self.assertTrue(any('partway' in str(c) for c in output.call_args_list))
+            self.assertEqual(file['downloads'], 0)
+            with patch.object(cis_library, 'xmodem_send', return_value='complete') as send:
+                with patch.object(app, 'input', return_value='X'), patch.object(app, 'ansi_scroll') as output:
+                    app.library_transfer(file)
+            self.assertTrue(any('Transfer complete' in str(c) for c in output.call_args_list))
+            self.assertEqual(file['downloads'], 1)
+            self.assertEqual(send.call_args[0][0], b'x' * 40)
 
     def test_failed_host_write_does_not_consume_capacity(self):
         laptop = self.deliver(2014)[0]

@@ -170,13 +170,17 @@ def _xmodem_crc16(data):
 def xmodem_send(payload):
     """Send payload with the XMODEM protocol over the session streams.
 
-    Returns True only when the receiver acknowledged the final EOT.
+    Returns "complete" only when the receiver acknowledged the final
+    EOT, "not_started" when the receiver never began (no handshake
+    answer, or a cancel before the first block), and "aborted" when a
+    transfer that had begun stopped partway. The distinction matters
+    to the member: "not_started" means nothing was sent at all.
     The caller must already have printed its "start your receive"
     prompt through the normal text path. Emits XMODEM_END_MARKER on
     every exit path so the gateway always leaves raw mode.
     """
     if XMODEM_END_MARKER in payload:
-        return False
+        return "not_started"
     out = sys.stdout.buffer
     raw_in = sys.stdin.buffer
     fd = raw_in.fileno()
@@ -217,9 +221,9 @@ def xmodem_send(payload):
                 mode = "crc"
                 break
             if byte == _CAN:
-                return False
+                return "not_started"
         if mode is None:
-            return False
+            return "not_started"
 
         padded = payload + b"\x1a" * ((-len(payload)) % 128)
         blocks = [padded[i:i + 128] for i in range(0, len(padded), 128)]
@@ -245,9 +249,9 @@ def xmodem_send(payload):
                 if response == _ACK:
                     break
                 if response == _CAN:
-                    return False
+                    return "aborted"
             else:
-                return False
+                return "aborted"
 
         for _attempt in range(10):
             out.write(bytes([_EOT]))
@@ -260,10 +264,10 @@ def xmodem_send(payload):
                     response = byte
                     break
             if response == _ACK:
-                return True
+                return "complete"
             if response == _CAN:
-                return False
-        return False
+                return "aborted"
+        return "aborted"
     finally:
         with suppress(Exception):
             out.write(XMODEM_END_MARKER)
@@ -303,17 +307,21 @@ def deliver_document(app, name, payload):
     return payload
 
 
-def materialize_download(app, file, protocol):
+def materialize_download(app, file, protocol, payload=None):
     """Deliver a library file: bookkeeping, then the payload itself.
 
     Returns the payload bytes; the caller streams them to standard
     output with emit_payload so the user's terminal program can
-    capture the file. The simulated machine's storage ledger, the
+    capture the file. A caller that already transmitted the exact
+    bytes itself (the XMODEM path) passes them as payload, so the
+    ledger books what was actually sent rather than a second read
+    of the file. The simulated machine's storage ledger, the
     download counters, and the activity record are kept exactly as
     before -- only the host-side file copy is gone (a web session
     still stages one for its browser download queue).
     """
-    payload = download_bytes(app, file)
+    if payload is None:
+        payload = download_bytes(app, file)
     staged = []
 
     def stage():

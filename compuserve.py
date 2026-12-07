@@ -1854,16 +1854,20 @@ def library_transfer(file):
         # only booked after the receiver acknowledges the last block.
         if cis_library.XMODEM_END_MARKER not in payload_bytes:
             ansi_scroll("Start your XMODEM receive now. The transfer begins when your terminal answers.", 0.01)
-            if cis_library.xmodem_send(payload_bytes):
+            outcome = cis_library.xmodem_send(payload_bytes)
+            if outcome == "complete":
                 try:
-                    cis_library.materialize_download(sys.modules[__name__], file, protocol)
+                    cis_library.materialize_download(sys.modules[__name__], file, protocol, payload=payload_bytes)
                 except (OSError, ValueError) as exc:
                     ansi_scroll(f'Transfer stopped: {public_error(exc)}', 0.01)
                     return
                 ansi_scroll(f"Transfer complete -- {len(payload_bytes)} bytes received.", 0.01)
                 session_state.note_action("library_downloads")
                 return
-            ansi_scroll("Transfer stopped -- the XMODEM handshake did not complete. Nothing was sent.", 0.01)
+            if outcome == "not_started":
+                ansi_scroll("Transfer stopped -- your terminal never started the receive. Nothing was sent.", 0.01)
+                return
+            ansi_scroll("Transfer stopped partway through -- the copy on your side is incomplete, and the download was not recorded.", 0.01)
             return
     ansi_scroll(f"{plan['baud']} baud: {plan['seconds']} seconds simulated transfer time.", 0.01)
     block_size = 512 if protocol == "B" else 128
