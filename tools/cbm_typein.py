@@ -48,6 +48,7 @@ import cis_storage  # noqa: E402
 
 LOG_PATH = BASE / "tools" / "cbm_typein.log"
 STATE_PATH = BASE / "tools" / "cbm_typein_state.json"
+LOCK_PATH = BASE / "tools" / "cbm_typein.lock"
 DOWNLOADS = BASE / "downloads"
 FORUM_SECTION = "commodore_c64"
 LIBRARY_SCREEN = "commodore_library"
@@ -746,6 +747,64 @@ def main():
     profile = profile_for(author)
     rng = random.Random(today.toordinal() * 31 + AUTHORS.index(author))
 
+    if args.dry_run:
+        return _run(args, today, author, topic, profile, rng)
+    if not acquire_lock():
+        log("another type-in run is already in progress; doing nothing")
+        return 0
+    try:
+        return _run(args, today, author, topic, profile, rng)
+    finally:
+        release_lock()
+
+
+def save_state(state):
+    """Write the state file atomically (sibling temp file, then
+    replace): the pending-issue checkpoint in it is what makes a
+    retry safe, so a crash mid-write must never leave it corrupt."""
+    tmp = STATE_PATH.with_name(STATE_PATH.name + ".tmp")
+    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    os.replace(tmp, STATE_PATH)
+
+
+def acquire_lock():
+    """Take the run lock so two invocations cannot file at once.
+
+    Returns True when this process holds the lock. A lock left by a
+    crashed run is broken after two hours; a fresh one is respected
+    and the second run simply does nothing.
+    """
+    for _attempt in range(2):
+        try:
+            fd = os.open(LOCK_PATH, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                age = time.time() - LOCK_PATH.stat().st_mtime
+            except OSError:
+                return False
+            if age < 2 * 3600:
+                return False
+            try:
+                LOCK_PATH.unlink()
+            except OSError:
+                return False
+            continue
+        except OSError:
+            return False
+        os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+        os.close(fd)
+        return True
+    return False
+
+
+def release_lock():
+    try:
+        LOCK_PATH.unlink()
+    except OSError:
+        pass
+
+
+def _run(args, today, author, topic, profile, rng):
     state = {}
     if STATE_PATH.exists():
         try:
@@ -778,7 +837,7 @@ def main():
         })
         state["last_run"] = today.isoformat()
         del state["pending"]
-        STATE_PATH.write_text(json.dumps(state, indent=1), encoding="utf-8")
+        save_state(state)
         return 0
     if not args.dry_run and any(h.get("date") == today.isoformat()
                                 for h in state.get("history", [])):
@@ -821,7 +880,7 @@ def main():
         "lines": [[number, text] for number, text in lines],
         "prg_b64": base64.b64encode(prg).decode("ascii"),
     }
-    STATE_PATH.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    save_state(state)
 
     bas_name, prg_name, bas_number, prg_number = file_program(
         author, title, topic, lines, prg, intro, sim_date)
@@ -835,7 +894,7 @@ def main():
     })
     state.pop("pending", None)
     state["last_run"] = today.isoformat()
-    STATE_PATH.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    save_state(state)
     return 0
 
 

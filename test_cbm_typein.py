@@ -33,6 +33,7 @@ class TypeInGeneratorTests(unittest.TestCase):
             patch.object(cbm, "DOWNLOADS", self.base / "downloads"),
             patch.object(cbm, "STATE_PATH", self.base / "cbm_typein_state.json"),
             patch.object(cbm, "LOG_PATH", self.base / "cbm_typein.log"),
+            patch.object(cbm, "LOCK_PATH", self.base / "cbm_typein.lock"),
         ]
         for patcher in patchers:
             patcher.start()
@@ -86,6 +87,25 @@ class TypeInGeneratorTests(unittest.TestCase):
         state = self._state()
         self.assertEqual(len(state["history"]), 1)
         self.assertNotIn("pending", state)
+
+    def test_interrupted_state_write_keeps_the_previous_checkpoint(self):
+        self.assertEqual(self._run_main(), 0)
+        before = (self.base / "cbm_typein_state.json").read_text(encoding="utf-8")
+        with patch.object(cbm.os, "replace", side_effect=OSError("crash during replace")):
+            with self.assertRaises(OSError):
+                cbm.save_state({"history": [], "pending": {"title": "LOST"}})
+        after = (self.base / "cbm_typein_state.json").read_text(encoding="utf-8")
+        self.assertEqual(after, before)
+        self.assertNotIn("pending", json.loads(after))
+
+    def test_a_fresh_lock_makes_a_second_run_do_nothing(self):
+        (self.base / "cbm_typein.lock").write_text("12345\n", encoding="utf-8")
+        self.assertEqual(self._run_main(), 0)
+        self.assertEqual(self._catalog(), [])
+        self.assertEqual(self._posts(), [])
+        (self.base / "cbm_typein.lock").unlink()
+        self.assertEqual(self._run_main(), 0)
+        self.assertEqual(len(self._catalog()), 2)
 
 
 if __name__ == "__main__":
