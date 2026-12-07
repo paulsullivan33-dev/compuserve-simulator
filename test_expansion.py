@@ -169,7 +169,7 @@ class ExpansionTests(unittest.TestCase):
         hardware.activate(app, laptop['id'])
         file = dict(name='NOTES.TXT', text_content='x' * 40, bytes=40, number=700, description='notes', downloads=0)
         app.library_files = {'ibmhw_lib1': [file]}
-        with patch.dict(os.environ, {'CIS_XMODEM': '1', 'CIS_TRANSPORT': 'TELNET', 'CIS_WEB_TERMINAL': ''}):
+        with patch.dict(os.environ, {'CIS_XMODEM': '1', 'CIS_TRANSPORT': 'TELNET', 'CIS_WEB_TERMINAL': ''}), patch.object(cis_library, 'xmodem_platform_supported', return_value=True):
             with patch.object(cis_library, 'xmodem_send', return_value='not_started'):
                 with patch.object(app, 'input', return_value='X'), patch.object(app, 'ansi_scroll') as output:
                     app.library_transfer(file)
