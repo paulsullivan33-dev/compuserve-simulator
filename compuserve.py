@@ -1847,6 +1847,8 @@ def library_transfer(file):
     if plan.get('error'):
         ansi_scroll(plan['error'], 0.01)
         return
+    if protocol == "X" and os.environ.get("CIS_XMODEM") == "1" and not cis_library.xmodem_platform_supported():
+        ansi_scroll("Real XMODEM is not available on a Windows host; using the simulated transfer instead.", 0.01)
     if protocol == "X" and cis_library.xmodem_available():
         # Real XMODEM for telnet terminals that speak it (the gateway
         # sets CIS_XMODEM): no simulated progress display may touch

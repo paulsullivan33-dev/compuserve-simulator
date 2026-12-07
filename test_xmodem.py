@@ -63,6 +63,8 @@ def _wait_for(predicate, timeout=5.0):
     return predicate()
 
 
+@unittest.skipUnless(os.name == "posix",
+                     "the XMODEM sender waits on a pipe with select(), which is POSIX-only")
 class XmodemSendTests(unittest.TestCase):
     def _start(self, payload):
         read_fd, write_fd = os.pipe()
@@ -136,6 +138,16 @@ class XmodemSendTests(unittest.TestCase):
     def test_payload_containing_the_end_marker_is_refused_up_front(self):
         payload = b'before' + cis_library.XMODEM_END_MARKER + b'after'
         self.assertEqual(cis_library.xmodem_send(payload), 'not_started')
+
+
+class XmodemAvailabilityTests(unittest.TestCase):
+    def test_availability_requires_a_posix_host(self):
+        env = {'CIS_TRANSPORT': 'TELNET', 'CIS_XMODEM': '1', 'CIS_WEB_TERMINAL': ''}
+        with patch.dict(os.environ, env):
+            with patch.object(cis_library, 'xmodem_platform_supported', return_value=True):
+                self.assertTrue(cis_library.xmodem_available())
+            with patch.object(cis_library, 'xmodem_platform_supported', return_value=False):
+                self.assertFalse(cis_library.xmodem_available())
 
 
 if __name__ == '__main__':

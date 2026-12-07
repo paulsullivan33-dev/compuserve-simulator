@@ -151,11 +151,20 @@ _CAN = 0x18
 _CRC_REQUEST = 0x43  # 'C'
 
 
+def xmodem_platform_supported():
+    """Only POSIX hosts can carry the real protocol: the sender
+    waits on the session pipes with select(), and on Windows
+    select() accepts sockets only. A Windows-hosted gateway's
+    sessions use the simulated transfer instead."""
+    return os.name == "posix"
+
+
 def xmodem_available():
     """True when this session can carry a real XMODEM transfer."""
     return (os.environ.get("CIS_TRANSPORT") == "TELNET"
             and os.environ.get("CIS_XMODEM") == "1"
-            and os.environ.get("CIS_WEB_TERMINAL") != "1")
+            and os.environ.get("CIS_WEB_TERMINAL") != "1"
+            and xmodem_platform_supported())
 
 
 def _xmodem_crc16(data):

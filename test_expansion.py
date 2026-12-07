@@ -187,6 +187,18 @@ class ExpansionTests(unittest.TestCase):
             self.assertEqual(file['downloads'], 1)
             self.assertEqual(send.call_args[0][0], b'x' * 40)
 
+    def test_windows_host_gets_a_note_and_the_simulated_transfer(self):
+        laptop = self.deliver(2014)[0]
+        hardware.activate(app, laptop['id'])
+        file = dict(name='NOTES.TXT', text_content='x' * 40, bytes=40, number=700, description='notes', downloads=0)
+        app.library_files = {'ibmhw_lib1': [file]}
+        env = {'CIS_XMODEM': '1', 'CIS_TRANSPORT': 'TELNET', 'CIS_WEB_TERMINAL': ''}
+        with patch.dict(os.environ, env), patch.object(cis_library, 'xmodem_platform_supported', return_value=False):
+            with patch.object(app, 'input', return_value='X'), patch.object(app, 'ansi_scroll') as output, patch.dict(app.startup_options, {'fast_mode': True}):
+                app.library_transfer(file)
+        self.assertTrue(any('Windows host' in str(c) for c in output.call_args_list))
+        self.assertEqual(file['downloads'], 1)
+
     def test_failed_host_write_does_not_consume_capacity(self):
         laptop = self.deliver(2014)[0]
         hardware.activate(app, laptop['id'])
