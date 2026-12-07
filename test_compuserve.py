@@ -2759,6 +2759,7 @@ class PersistenceTests(unittest.TestCase):
                 file = {
                     "number": 1, "name": "TEST.TXT", "bytes": 256,
                     "date": "12/15/88", "downloads": 0, "description": "Test file",
+                    "text_content": "T" * 256,
                 }
                 compuserve.library_files = {"test": [file]}
 

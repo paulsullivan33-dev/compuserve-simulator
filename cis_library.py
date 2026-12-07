@@ -98,8 +98,12 @@ def download_bytes(app, file):
         return GENERATED_DOCUMENTS[file["name"]].encode('ascii', errors='replace')
     if 'text_content' in file:
         return file['text_content'].encode('utf-8')
-    heading = (f'CompuServe Library File #{file.get("number", "")}\r\n{file["name"]}\r\n{file["description"]}\r\n').encode('ascii', errors='replace')
-    return (heading + b'\x1a' * file['bytes'])[:file['bytes']]
+    # No stored file, community content, generated document or text:
+    # the entry points at nothing real. Report it unavailable instead
+    # of fabricating a same-sized payload of header text and ^Z
+    # padding, which is what this fallback used to return (Paul's
+    # library ruling, 2026-12-06: phantom files must not be served).
+    raise ValueError(f'Library file {file["name"]} is unavailable on this system.')
 
 
 def emit_payload(app, payload):

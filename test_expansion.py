@@ -137,11 +137,21 @@ class ExpansionTests(unittest.TestCase):
         self.assertEqual(received, payload)
         self.assertEqual(hardware.snapshot(app)['used'], len(payload))
         self.assertGreater(hardware.snapshot(app)['transfer_seconds'], 0)
-        large = dict(name='LARGE.TXT', bytes=30000, number=101, description='large', downloads=0)
+        large = dict(name='LARGE.TXT', bytes=30000, number=101, description='large', downloads=0, text_content='x' * 30000)
         with self.assertRaisesRegex(ValueError, 'Disk full'):
             cis_library.materialize_download(app, large, 'B')
         self.assertFalse((app.BASE_DIR / 'downloads' / 'LARGE.TXT').exists())
         self.assertEqual(large['downloads'], 0)
+
+    def test_download_without_any_real_content_is_unavailable(self):
+        laptop = self.deliver(2014)[0]
+        hardware.activate(app, laptop['id'])
+        ghost = dict(name='GHOST.TXT', bytes=128, number=102, description='gone', downloads=0)
+        with self.assertRaisesRegex(ValueError, 'unavailable'):
+            cis_library.download_bytes(app, ghost)
+        with self.assertRaisesRegex(ValueError, 'unavailable'):
+            cis_library.materialize_download(app, ghost, 'B')
+        self.assertEqual(ghost['downloads'], 0)
 
     def test_failed_host_write_does_not_consume_capacity(self):
         laptop = self.deliver(2014)[0]
@@ -155,7 +165,7 @@ class ExpansionTests(unittest.TestCase):
     def test_library_ui_and_legacy_software_platform_inference(self):
         laptop = self.deliver(2014)[0]
         hardware.activate(app, laptop['id'])
-        dos_file = dict(name='MEMTST.ARC', bytes=18000, number=101, description='DOS utility', downloads=0)
+        dos_file = dict(name='MEMTST.ARC', bytes=18000, number=101, description='DOS utility', downloads=0, text_content='DOS memory test package')
         app.library_files = {'ibmhw_lib1': [dos_file]}
         self.assertEqual(hardware.platforms(app, dos_file), ['DOS'])
         with patch.object(app, 'input', return_value='B'), patch.object(app, 'ansi_scroll') as output:
