@@ -29,6 +29,7 @@ exactly what a C64 would store for the same typed listing.
 """
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -630,15 +631,26 @@ def filename_base(title, author):
 def file_program(author, title, topic, lines, prg, intro, sim_date):
     listing = listing_text(lines)
     base = filename_base(title, author)
-    existing = {f["name"] for files in
-                cis_storage.load_json(BASE, "library_files.json", default={}).values()
-                for f in files}
-    stem = base
-    suffix = 1
-    while f"{stem}.BAS" in existing or f"{stem}.PRG" in existing:
-        suffix += 1
-        stem = f"{base[:7]}{suffix}"
-    bas_name, prg_name = f"{stem}.BAS", f"{stem}.PRG"
+    catalog = cis_storage.load_json(BASE, "library_files.json", default={})
+    existing = {f["name"] for files in catalog.values() for f in files}
+    # Retry safety: if this exact issue (same title, topic and author)
+    # was already filed by an earlier run that stopped before
+    # finishing, reuse its names -- a retry finishes the existing
+    # issue, it never files a second copy under a suffixed name.
+    prefix = f"{title} -- {topic}, a type-in by {author}."
+    prior = {f["name"]: f for f in catalog.get(LIBRARY_SCREEN, [])
+             if str(f.get("description", "")).startswith(prefix)}
+    prior_bas = next((n for n in prior if n.endswith(".BAS")), None)
+    prior_prg = next((n for n in prior if n.endswith(".PRG")), None)
+    if prior_bas is not None and prior_prg is not None:
+        bas_name, prg_name = prior_bas, prior_prg
+    else:
+        stem = base
+        suffix = 1
+        while f"{stem}.BAS" in existing or f"{stem}.PRG" in existing:
+            suffix += 1
+            stem = f"{base[:7]}{suffix}"
+        bas_name, prg_name = f"{stem}.BAS", f"{stem}.PRG"
     (DOWNLOADS / bas_name).write_bytes(listing.encode("ascii"))
     (DOWNLOADS / prg_name).write_bytes(prg)
     date_text = sim_date.strftime("%m/%d/%y")
@@ -646,6 +658,12 @@ def file_program(author, title, topic, lines, prg, intro, sim_date):
 
     def add_entries(data):
         files = data.setdefault(LIBRARY_SCREEN, [])
+        already = {f["name"]: f for f in files
+                   if str(f.get("description", "")).startswith(prefix)}
+        if bas_name in already and prg_name in already:
+            allocated["numbers"] = [already[bas_name]["number"],
+                                    already[prg_name]["number"]]
+            return data
         number = max((f.get("number", 0) for group in data.values() for f in group),
                      default=400)
         entries = []
@@ -700,7 +718,12 @@ def file_program(author, title, topic, lines, prg, intro, sim_date):
         })
         return data
 
-    cis_storage.update_json_atomic(BASE, "forums.json", {}, add_post)
+    forums = cis_storage.load_json(BASE, "forums.json", default={})
+    if any(m.get("subject") == subject and m.get("author") == author
+           for m in forums.get(FORUM_SECTION, [])):
+        log(f"announcement for {title!r} already posted; not posting again")
+    else:
+        cis_storage.update_json_atomic(BASE, "forums.json", {}, add_post)
     return bas_name, prg_name, bas_number, prg_number
 
 
@@ -731,6 +754,37 @@ def main():
             state = {}
     recent_templates = [h.get("template") for h in state.get("history", [])[-2:]]
 
+    pending = state.get("pending")
+    if pending and not args.dry_run:
+        # A previous run generated an issue and checkpointed it below
+        # but stopped before (or while) filing it. Finish that exact
+        # issue; generating a fresh one would double the week.
+        lines = [(int(number), text) for number, text in pending["lines"]]
+        prg = base64.b64decode(pending["prg_b64"])
+        sim_date = cis_dynamic.simulation_day()
+        log(f"resuming unfinished issue {pending['date']}: "
+            f"{pending['title']!r} by {pending['author']}")
+        bas_name, prg_name, bas_number, prg_number = file_program(
+            pending["author"], pending["title"], pending["topic"],
+            lines, prg, pending["intro"], sim_date)
+        log(f"filed: {bas_name} #{bas_number}, {prg_name} #{prg_number} "
+            f"in {LIBRARY_SCREEN}; post in {FORUM_SECTION}")
+        source = pending.get("source")
+        state.setdefault("history", []).append({
+            "date": pending["date"], "author": pending["author"],
+            "title": pending["title"], "names": [bas_name, prg_name],
+            "numbers": [bas_number, prg_number], "source": source,
+            "template": source.split(":", 1)[1] if source and source.startswith("template:") else None,
+        })
+        state["last_run"] = today.isoformat()
+        del state["pending"]
+        STATE_PATH.write_text(json.dumps(state, indent=1), encoding="utf-8")
+        return 0
+    if not args.dry_run and any(h.get("date") == today.isoformat()
+                                for h in state.get("history", [])):
+        log(f"issue for {today.isoformat()} already filed; nothing to do")
+        return 0
+
     result = None
     source = None
     url = None if args.force_template else ollama_url()
@@ -758,6 +812,17 @@ def main():
         log("dry run: nothing filed")
         return 0
 
+    # Checkpoint the finished issue BEFORE filing it: if the run
+    # stops anywhere inside file_program, the next run resumes this
+    # exact issue from the state file instead of generating another.
+    state["pending"] = {
+        "date": today.isoformat(), "author": author, "title": title,
+        "topic": topic, "intro": intro, "source": source,
+        "lines": [[number, text] for number, text in lines],
+        "prg_b64": base64.b64encode(prg).decode("ascii"),
+    }
+    STATE_PATH.write_text(json.dumps(state, indent=1), encoding="utf-8")
+
     bas_name, prg_name, bas_number, prg_number = file_program(
         author, title, topic, lines, prg, intro, sim_date)
     log(f"filed: {bas_name} #{bas_number}, {prg_name} #{prg_number} "
@@ -768,6 +833,7 @@ def main():
         "source": source,
         "template": source.split(":", 1)[1] if source and source.startswith("template:") else None,
     })
+    state.pop("pending", None)
     state["last_run"] = today.isoformat()
     STATE_PATH.write_text(json.dumps(state, indent=1), encoding="utf-8")
     return 0
