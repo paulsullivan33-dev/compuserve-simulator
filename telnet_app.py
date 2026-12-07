@@ -558,6 +558,20 @@ class _EchoTranslator:
         return pending
 
 
+def _raw_holdback_len(data):
+    """Length of the longest suffix of *data* that is a proper prefix of
+    the XMODEM END marker. Only those bytes need holding when the marker
+    is not found; any other tail can be forwarded at once. (Holding a
+    fixed marker-length tail starved the end of a transfer -- the final
+    block's last bytes and the sender's EOT sat in the holdback, one
+    byte leaking per EOT retry, until the sender gave up.)"""
+    longest = min(len(data), len(_XMODEM_END_MARKER) - 1)
+    for size in range(longest, 0, -1):
+        if data[-size:] == _XMODEM_END_MARKER[:size]:
+            return size
+    return 0
+
+
 async def _handle_session(reader, writer, peer):
     session_id = uuid.uuid4().hex
     client_ip = _peer_ip(peer)
@@ -616,12 +630,13 @@ async def _handle_session(reader, writer, peer):
                 data = echo.raw_holdback + chunk
                 end_at = data.find(_XMODEM_END_MARKER)
                 if end_at == -1:
-                    keep = len(_XMODEM_END_MARKER) - 1
-                    if len(data) > keep:
+                    keep = _raw_holdback_len(data)
+                    if keep:
                         writer.write(data[:-keep])
                         echo.raw_holdback = data[-keep:]
                     else:
-                        echo.raw_holdback = data
+                        writer.write(data)
+                        echo.raw_holdback = b""
                     await writer.drain()
                     continue
                 if end_at:
