@@ -108,5 +108,38 @@ class TypeInGeneratorTests(unittest.TestCase):
         self.assertEqual(len(self._catalog()), 2)
 
 
+class TokenizerByteTests(unittest.TestCase):
+    """Exact-byte regression tests for tokenize_line.
+
+    Bare letters in code position are variable names and must be stored
+    as literal bytes (A=0x41). The shifted PETSCII form (0xC1-0xDA) is a
+    keyword-token range on the C64: 0xC1 is ATN, 0xC9 is RIGHT$. The
+    round-trip check in validate_listing cannot catch that class of bug
+    because detokenize_line maps the token range back to letters.
+    """
+
+    def test_let_variable_is_a_literal_byte(self):
+        self.assertEqual(cbm.tokenize_line("LET A=1"),
+                         bytes([0x88, 0x20, 0x41, 0xB2, 0x31]))
+
+    def test_for_variable_is_a_literal_byte(self):
+        self.assertEqual(cbm.tokenize_line("FOR I=1 TO 3"),
+                         bytes([0x81, 0x20, 0x49, 0xB2, 0x31,
+                                0x20, 0xA4, 0x20, 0x33]))
+
+    def test_correct_bytes_list_back_as_the_source(self):
+        self.assertEqual(
+            cbm.detokenize_line(bytes([0x88, 0x20, 0x41, 0xB2, 0x31])),
+            "LET A=1")
+
+    def test_quoted_strings_keep_petscii_form(self):
+        self.assertEqual(cbm.tokenize_line('PRINT "HI"'),
+                         bytes([0x99, 0x20, 0x22, 0xC8, 0xC9, 0x22]))
+
+    def test_rem_text_keeps_petscii_form(self):
+        self.assertEqual(cbm.tokenize_line("REM AB"),
+                         bytes([0x8F, 0x20, 0xC1, 0xC2]))
+
+
 if __name__ == "__main__":
     unittest.main()

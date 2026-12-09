@@ -166,7 +166,7 @@ def tokenize_line(text):
             out.append(KEYWORDS["PRINT"])
             i += 1
             continue
-        out.append(_petscii_byte(char))
+        out.append(ord(char))
         i += 1
     return bytes(out)
 
