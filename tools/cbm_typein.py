@@ -341,6 +341,85 @@ def _declared_variables(picked):
     return declared
 
 
+def _petcat_lines(prg_bytes):
+    """Detokenize a PRG with VICE's petcat, if it is installed.
+
+    Returns {line_number: listed_text}, or None when petcat is not
+    available — the cross-check is verification infrastructure, not a
+    hard dependency, so a machine without VICE simply skips it.
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    petcat = shutil.which("petcat")
+    if petcat is None:
+        return None
+    handle = tempfile.NamedTemporaryFile("wb", suffix=".prg", delete=False)
+    try:
+        handle.write(prg_bytes)
+        handle.close()
+        out = subprocess.run([petcat, handle.name], capture_output=True,
+                             text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    finally:
+        handle.close()
+        os.unlink(handle.name)
+    listed = {}
+    for raw in out.stdout.splitlines():
+        match = re.match(r"^\s*(\d+)\s+(.*\S)\s*$", raw)
+        if match:
+            listed[int(match.group(1))] = match.group(2)
+    return listed
+
+
+def _compare_key(body):
+    """Normalize a BASIC line for comparison with petcat's listing.
+
+    petcat lowercases code but prints quoted text as stored, so fold
+    case only outside quotes. It also renders REM comment text through
+    its token lens, so a REM line compares on its keyword alone.
+    """
+    text = re.sub(r"\s+", " ", body.strip())
+    if text.upper().startswith("REM ") or text.upper() == "REM":
+        return "rem"
+    out = []
+    in_quote = False
+    for char in text:
+        if char == '"':
+            in_quote = not in_quote
+            out.append(char)
+        elif in_quote:
+            out.append(char)
+        else:
+            out.append(char.lower())
+    return "".join(out)
+
+
+def _petcat_problems(lines, prg):
+    """Cross-check a built PRG against petcat's independent listing.
+
+    The tokenizer's own round-trip check cannot catch a symmetric
+    encode/decode bug (it missed the 2026-12 PETSCII one, where
+    variable letters were stored as keyword tokens). petcat shares no
+    code with this module, so a disagreement means the program must
+    not be filed until a human looks at it.
+    """
+    listed = _petcat_lines(prg)
+    if listed is None:
+        return []
+    problems = []
+    for number, body in lines:
+        got = listed.get(number)
+        if got is None:
+            problems.append(f"line {number}: petcat does not list it")
+        elif _compare_key(got) != _compare_key(body):
+            problems.append(
+                f"line {number}: petcat lists {got!r}, expected {body!r}")
+    return problems
+
+
 def validate_listing(raw_text):
     """Validate a candidate listing.
 
@@ -426,6 +505,9 @@ def validate_listing(raw_text):
         assert number == pnumber
         if tokenize_line(detokenize_line(tokens)) != tokens:
             raise ValueError(f"line {number}: token round-trip mismatch")
+    petcat_problems = _petcat_problems(lines, prg)
+    if petcat_problems:
+        raise ValueError("; ".join(petcat_problems[:6]))
     if b"\x00[XMODEMEND]\x00" in prg:
         raise ValueError("program bytes collide with the transfer marker")
     return lines, title, prg

@@ -141,5 +141,54 @@ class TokenizerByteTests(unittest.TestCase):
                          bytes([0x8F, 0x20, 0xC1, 0xC2]))
 
 
+class PetcatCrossCheckTests(unittest.TestCase):
+    """The petcat cross-check, fed canned listings captured from real
+    petcat runs (2026-12-09) so the tests pass on machines without VICE.
+    """
+
+    LINES = [(10, "REM STARFIELD"), (20, "PRINT CHR$(147)"),
+             (30, "FOR I=1 TO 60"), (40, "X=INT(RND(1)*38)+1"),
+             (50, "S=RND(1)"), (60, "PRINT TAB(X);"),
+             (70, 'IF S>.5 THEN PRINT "*": GOTO 90'), (80, 'PRINT "."'),
+             (90, "NEXT I"), (100, "FOR W=1 TO 100: NEXT W"),
+             (110, 'GET A$: IF A$="" THEN 30'),
+             (120, 'PRINT "STARFIELD DONE"'), (130, "END")]
+
+    GOOD = {10: "rem err$instratnhex$ascright$valrgrstr$",
+            20: "print chr$(147)", 30: "for i=1 to 60",
+            40: "x=int(rnd(1)*38)+1", 50: "s=rnd(1)",
+            60: "print tab(x);", 70: 'if s>.5 then print "*": goto 90',
+            80: 'print "."', 90: "next i",
+            100: "for w=1 to 100: next w",
+            110: 'get a$: if a$="" then 30',
+            120: 'print "STARFIELD DONE"', 130: "end"}
+
+    def test_good_listing_passes(self):
+        with patch.object(cbm, "_petcat_lines", return_value=self.GOOD):
+            self.assertEqual(cbm._petcat_problems(self.LINES, b""), [])
+
+    def test_corrupt_listing_is_caught(self):
+        corrupt = dict(self.GOOD)
+        corrupt[30] = "for right$=1 to 60"
+        corrupt[110] = 'get atn$: if atn$="" then 30'
+        with patch.object(cbm, "_petcat_lines", return_value=corrupt):
+            problems = cbm._petcat_problems(self.LINES, b"")
+        self.assertEqual(len(problems), 2)
+        self.assertIn("line 30", problems[0])
+        self.assertIn("line 110", problems[1])
+
+    def test_missing_petcat_skips_the_check(self):
+        with patch.object(cbm, "_petcat_lines", return_value=None):
+            self.assertEqual(cbm._petcat_problems(self.LINES, b""), [])
+
+    def test_real_petcat_agrees_when_installed(self):
+        import shutil
+        if shutil.which("petcat") is None:
+            self.skipTest("petcat not installed")
+        lines, _title, _prg = cbm.validate_listing(
+            cbm.listing_text(self.LINES))
+        self.assertEqual(lines, self.LINES)
+
+
 if __name__ == "__main__":
     unittest.main()
