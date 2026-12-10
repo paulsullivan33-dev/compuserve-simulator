@@ -3920,6 +3920,7 @@ def _navigate(initial_go=None):
 
             if command in ("OFF", "BYE"):
                 session_state.logged_off = True
+                session_state.logoff_command = command
                 show_logout_summary()
                 break
 
@@ -4029,6 +4030,7 @@ def _navigate(initial_go=None):
                     stack.pop()
                 else:
                     session_state.logged_off = True
+                    session_state.logoff_command = command or "EXIT"
                     show_logout_summary()
                     break
                 continue
@@ -4268,9 +4270,13 @@ def _record_logout():
     Runs in main()'s finally block, so it fires whether the user logged
     off cleanly, the connection dropped, or navigate() raised. The
     ending is classified so the log entry and the notification say
-    plainly which it was: "logout" (the user issued OFF/BYE), "dropped"
-    (the gateway terminated the sim because the client went away), or
-    "ended" (the process exited any other way, without a logoff). The
+    plainly which it was: "logout" (the user issued a logoff command --
+    OFF/BYE, or EXIT at the top menu; the command itself is recorded
+    in the detail and named in the notification, so the report shows
+    its evidence rather than asking the reader to trust the label),
+    "dropped" (the gateway terminated the sim because the client went
+    away), or "ended" (the process exited any other way, without a
+    logoff). The
     activity-log kind carries the same distinction ("logout",
     "session_dropped", "session_ended") so the log can be filtered by
     how sessions ended without opening the detail. Never raises:
@@ -4291,7 +4297,9 @@ def _record_logout():
             ended, verb = "dropped", "was dropped"
             title, tags = "CompuServe session dropped", ("warning",)
         elif session_state.logged_off:
-            ended, verb = "logout", "logged off"
+            ended = "logout"
+            logoff_cmd = session_state.logoff_command
+            verb = f"logged off ({logoff_cmd})" if logoff_cmd else "logged off"
             title, tags = "CompuServe logout", ("zzz",)
         else:
             ended, verb = "ended", "left without logging off"
@@ -4308,6 +4316,7 @@ def _record_logout():
                 "transport": transport,
                 "duration_s": duration_s,
                 "ended": ended,
+                "logoff_command": session_state.logoff_command,
                 "destinations": list(session_state.recent_destinations),
                 "actions": dict(session_state.actions),
             },

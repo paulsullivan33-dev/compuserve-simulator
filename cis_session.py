@@ -20,6 +20,7 @@ class SessionState:
     recent_destinations: list[str] = field(default_factory=list)
     actions: dict[str, int] = field(default_factory=dict)
     logged_off: bool = False
+    logoff_command: str | None = None
 
     def note_action(self, action):
         """Tally one thing the user did (forum post, ...), for the

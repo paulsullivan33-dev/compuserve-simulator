@@ -128,9 +128,11 @@ class RecordLogoutTest(unittest.TestCase):
         compuserve.live_session_id = "sess123"
         compuserve._session_terminated = False
         state = compuserve.session_state
-        self._state_stash = (state.logged_off, dict(state.actions),
+        self._state_stash = (state.logged_off, state.logoff_command,
+                             dict(state.actions),
                              list(state.recent_destinations))
         state.logged_off = False
+        state.logoff_command = None
         state.actions = {}
         state.recent_destinations = []
 
@@ -138,7 +140,7 @@ class RecordLogoutTest(unittest.TestCase):
         for key, value in self._stash.items():
             setattr(self.compuserve, key, value)
         state = self.compuserve.session_state
-        (state.logged_off, state.actions,
+        (state.logged_off, state.logoff_command, state.actions,
          state.recent_destinations) = self._state_stash
         self._env.stop()
         self.tmp.cleanup()
@@ -168,6 +170,19 @@ class RecordLogoutTest(unittest.TestCase):
         self.assertIn("via TELNET from 9.9.9.9", message)
         self.assertEqual(kwargs["tags"], ("zzz",))
 
+    def test_logout_names_the_command_used(self):
+        state = self.compuserve.session_state
+        state.logged_off = True
+        state.logoff_command = "BYE"
+        with patch.object(cis_ntfy, "send", return_value=True) as send:
+            self.compuserve._record_logout()
+        (event,) = self._lines()
+        self.assertEqual(event["event"], "logout")
+        self.assertEqual(event["detail"]["logoff_command"], "BYE")
+        (title, message), kwargs = send.call_args
+        self.assertEqual(title, "CompuServe logout")
+        self.assertIn("logged off (BYE)", message)
+
     def test_dropped_session_is_classified_and_summarized(self):
         self.compuserve._session_terminated = True
         state = self.compuserve.session_state
@@ -178,6 +193,7 @@ class RecordLogoutTest(unittest.TestCase):
         (event,) = self._lines()
         self.assertEqual(event["event"], "session_dropped")
         self.assertEqual(event["detail"]["ended"], "dropped")
+        self.assertIsNone(event["detail"]["logoff_command"])
         self.assertEqual(event["detail"]["actions"], {"forum_posts": 2})
         self.assertEqual(event["detail"]["destinations"], ["forums"])
         (title, message), kwargs = send.call_args
