@@ -201,6 +201,33 @@ def open_activity(app, item):
     return False
 
 
+# FIND caps each kind of result separately, never the whole list.  A single
+# overall cap let whichever kinds were searched first (forums, store,
+# reference) fill every slot for a common word, silently hiding features,
+# timeline and magazine matches that came later -- on production, "modem"
+# hid feature F004 entirely (2026-12-10).  25 per kind is deliberately
+# generous: real corpora rarely reach it, and the numbered list simply
+# scrolls with the usual page pauses when they do.
+SEARCH_RESULTS_PER_KIND = 25
+
+
+def _cap_by_kind(results, per_kind=SEARCH_RESULTS_PER_KIND):
+    """Keep result order and grouping, at most per_kind of each kind.
+
+    A result's kind is its leading word (FORUM, LIB, STORE, FEATURE, ...),
+    the same prefix open_result() dispatches on.  Every kind with a match
+    is therefore represented, however crowded the kinds ahead of it are.
+    """
+    counts = {}
+    kept = []
+    for result in results:
+        kind = result.split(" ", 1)[0]
+        counts[kind] = counts.get(kind, 0) + 1
+        if counts[kind] <= per_kind:
+            kept.append(result)
+    return kept
+
+
 def search(app, query):
     query = query.strip().lower()
     if not query:
@@ -244,7 +271,7 @@ def search(app, query):
             results.append(f'FEATURE {feature["id"]} {feature["title"]}')
     for issue, article in cis_magazine.search(query, app.cis_dynamic.simulation_day()):
         results.append(f"MAGAZINE {issue['id']} {article['id']} {article['title']}")
-    return results[:50] or ["No matching service records found."]
+    return _cap_by_kind(results) or ["No matching service records found."]
 
 
 def open_result(app, result):
