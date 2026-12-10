@@ -351,6 +351,32 @@ _NEGOTIATION_NOTICE = b"Attempting TELNET negotiation...\r\n"
 _NEGOTIATION_PROBE = _IAC_DO_TERMINAL_TYPE + _IAC_DO_NAWS
 
 
+def _coalesce_delay_seconds() -> float:
+    """Output coalescing window for sim->client traffic.
+
+    The sim emits text in small pieces and the gateway historically
+    wrote each piece to the socket separately, so a client on an
+    embedded TCP stack (C64 UltimateTerm) receives a storm of tiny
+    packets and resets the connection mid-stream (2026-12-09: sessions
+    died 30-60 s in regardless of the sim's inter-line pacing, which
+    points at packet rate, not paint speed). Coalescing gathers output
+    for up to CIS_COALESCE_MS milliseconds (default 150) or
+    CIS_COALESCE_BYTES bytes (default 4096) per socket write, so
+    clients receive calm, blocky traffic. 0 disables coalescing.
+    """
+    try:
+        return max(0.0, float(os.environ.get("CIS_COALESCE_MS", "150")) / 1000.0)
+    except ValueError:
+        return 0.15
+
+
+def _coalesce_flush_bytes() -> int:
+    try:
+        return max(1, int(os.environ.get("CIS_COALESCE_BYTES", "4096")))
+    except ValueError:
+        return 4096
+
+
 def _ascii_to_petscii(data):
     """Translate ASCII output bytes to C64 PETSCII.
 
@@ -621,12 +647,47 @@ async def _handle_session(reader, writer, peer):
     disconnect_reason = "unknown"
     echo = _EchoTranslator(echo_state)
 
+    # Output coalescing (see _coalesce_delay_seconds): translated sim
+    # output accumulates in out_buffer and reaches the socket in blocks
+    # of up to coalesce_cap bytes, or after coalesce_delay seconds of
+    # sim silence, whichever comes first. Raw XMODEM spans keep the
+    # original immediate-write path (already block-sized and ACK-paced);
+    # the buffer is flushed before any raw write, so the byte stream's
+    # content and order are unchanged. Keystroke echo lives in the
+    # input forwarder and is not delayed.
+    out_buffer = bytearray()
+    coalesce_delay = _coalesce_delay_seconds()
+    coalesce_cap = _coalesce_flush_bytes()
+    if coalesce_delay <= 0:
+        coalesce_cap = 1  # disabled: flush every chunk, as before
+
+    async def flush_out():
+        if out_buffer:
+            writer.write(bytes(out_buffer))
+            out_buffer.clear()
+            await writer.drain()
+
+    def emit(data: bytes):
+        out_buffer.extend(data)
+
     async def output():
-        while chunk := await process.stdout.read(512):
+        while True:
+            try:
+                if coalesce_delay > 0:
+                    chunk = await asyncio.wait_for(
+                        process.stdout.read(512), timeout=coalesce_delay)
+                else:
+                    chunk = await process.stdout.read(512)
+            except asyncio.TimeoutError:
+                await flush_out()
+                continue
+            if not chunk:
+                break
             if echo_state.raw_mode:
                 # Raw XMODEM span: forward bytes verbatim (no CRLF or
                 # PETSCII translation) while watching for the END
                 # marker, which can straddle chunk boundaries.
+                await flush_out()
                 data = echo.raw_holdback + chunk
                 end_at = data.find(_XMODEM_END_MARKER)
                 if end_at == -1:
@@ -656,7 +717,7 @@ async def _handle_session(reader, writer, peer):
                     if TELNET_DEBUG:
                         LOGGER.info("telnet_debug session=%s send-iac hex=%s",
                                     session_id, iac.hex())
-                    writer.write(iac)
+                    emit(iac)
                 elif TELNET_DEBUG:
                     LOGGER.info("telnet_debug session=%s skip-iac (raw client)",
                                 session_id)
@@ -665,18 +726,21 @@ async def _handle_session(reader, writer, peer):
                 # to PETSCII so it displays correctly.
                 if echo_state.terminal_preset == "C64":
                     forward = _ascii_to_petscii(forward)
-                writer.write(forward.replace(b"\n", b"\r\n"))
+                emit(forward.replace(b"\n", b"\r\n"))
             if echo.raw_pending:
                 # First protocol bytes of an XMODEM span that shared a
                 # chunk with its BEGIN marker: verbatim, untranslated.
+                await flush_out()
                 writer.write(echo.raw_pending)
                 echo.raw_pending = b""
-            await writer.drain()
+                await writer.drain()
+            if len(out_buffer) >= coalesce_cap:
+                await flush_out()
         if tail := echo.flush():
             if echo_state.terminal_preset == "C64":
                 tail = _ascii_to_petscii(tail)
-            writer.write(tail.replace(b"\n", b"\r\n"))
-            await writer.drain()
+            emit(tail.replace(b"\n", b"\r\n"))
+        await flush_out()
 
     async def input_lines():
         nonlocal disconnect_reason
