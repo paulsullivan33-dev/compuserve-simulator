@@ -135,10 +135,17 @@ def _petscii_to_ascii(data, is_c64=False):
     (which the C64 sends for lowercase a-z) to ASCII 0x61-0x7A, and
     sanitize any other non-ASCII bytes to '?' so the sim's UTF-8
     decoder never chokes on PETSCII graphics/symbols.
+
+    0x8D is PETSCII SHIFT+RETURN: with scroll/shift lock on, a C64
+    sends it instead of CR, so map it to CR (2026-12-09: without this,
+    every Enter arrived as a literal '?' and page pauses never
+    released).
     """
     out = bytearray()
     for byte in data:
-        if 0xC1 <= byte <= 0xDA:
+        if byte == 0x8D:
+            out.append(0x0D)  # PETSCII SHIFT+RETURN (C64 scroll/shift lock) -> CR
+        elif 0xC1 <= byte <= 0xDA:
             out.append(byte - 0x80)  # PETSCII 'A'-'Z' -> ASCII 'A'-'Z'
         elif is_c64 and 0x41 <= byte <= 0x5A:
             out.append(byte + 0x20)  # C64 'a'-'z' -> ASCII 'a'-'z'
