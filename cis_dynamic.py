@@ -1183,6 +1183,9 @@ FORUM_ARCS = [
 # The events worker runs every few minutes, so 6 attempts is about
 # half an hour of retries against a busy model host.
 FORUM_ARC_FALLBACK_ATTEMPTS = 6
+# After the fallback budget, a failing day retries generation at
+# most this often (seconds), not on every events-timer pass.
+FORUM_ARC_RETRY_SECONDS = 1800
 
 
 def ensure_forum_activity(app):
@@ -1199,6 +1202,18 @@ def ensure_forum_activity(app):
     # take the day (when one remains); with no canned arcs left, the
     # day stays open and generation keeps being retried -- a busy model
     # host delays the day's thread, it never eats it.
+    # Bounded retry spacing (2026-12-10): the first
+    # FORUM_ARC_FALLBACK_ATTEMPTS run at the events timer's cadence, then
+    # a still-failing day (model host down, no canned arcs left) retries
+    # at most every FORUM_ARC_RETRY_SECONDS instead of hammering the log
+    # every timer pass. The day still never gets eaten.
+    pending = metadata.get("forum_arc_pending") or {}
+    if pending.get("day") == marker and pending.get("next_attempt"):
+        try:
+            if datetime.now() < datetime.fromisoformat(pending["next_attempt"]):
+                return False
+        except ValueError:
+            pass
     arc = cis_citizens.generate_arc(
         rng("citizen-arc").choice(sorted(MEMBER_PROFILES)),
         MEMBER_PROFILES, seed=simulation_day().toordinal())
@@ -1206,7 +1221,12 @@ def ensure_forum_activity(app):
     if arc is None:
         pending = metadata.get("forum_arc_pending") or {}
         attempts = (pending.get("attempts", 0) if pending.get("day") == marker else 0) + 1
-        metadata["forum_arc_pending"] = {"day": marker, "attempts": attempts}
+        record = {"day": marker, "attempts": attempts}
+        if attempts >= FORUM_ARC_FALLBACK_ATTEMPTS:
+            record["next_attempt"] = (
+                datetime.now() + timedelta(seconds=FORUM_ARC_RETRY_SECONDS)
+            ).isoformat(timespec="seconds")
+        metadata["forum_arc_pending"] = record
         cis_citizens._log(
             f"arc attempt {attempts} for {marker} failed; "
             "citizen generation returned None")
